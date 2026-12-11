@@ -1,5 +1,13 @@
 # Replicante New Relic
 
+<p>
+  <img src="https://cdn.simpleicons.org/newrelic" alt="" width="24" height="24"> <strong>New Relic</strong>
+  &nbsp;&nbsp;
+  <img src="https://cdn.simpleicons.org/nodedotjs" alt="" width="24" height="24"> <strong>Node.js</strong>
+  &nbsp;&nbsp;
+  <img src="https://cdn.simpleicons.org/sqlite/0878A4" alt="" width="24" height="24"> <strong>SQLite</strong>
+</p>
+
 Replicante New Relic copia grandes volúmenes de eventos de NRDB de una cuenta
 New Relic a otra. Lee el origen con NRQL y escribe los registros mediante la
 Event API de la cuenta destino. El estado y la configuración viven en SQLite.
@@ -9,6 +17,32 @@ no existe, `node main.js` crea el schema y carga la configuracion base embebida
 en `main.js`.
 
 ## Estrategia de replicación
+
+```mermaid
+flowchart TD
+    A["Cuenta origen de New Relic"] --> B["Particionar por facets y ventanas de 20 min"]
+    B --> C["Leer una ventana con NRQL"]
+    C --> D{"¿Devuelve 5000 eventos o más<br/>y aún se puede dividir?"}
+    D -->|Sí| E["Dividir en dos y consultar cada mitad"]
+    E --> C
+    D -->|No| F{"¿La ventana está vacía?"}
+    F -->|No| G["Calcular SHA-256 de cada evento"]
+    H["Cuenta destino de New Relic"] -->|"Consultar hashes por rango de tiempo"| I["Omitir eventos con hash ya presente"]
+    G --> I
+    I --> J{"¿Quedan eventos nuevos?"}
+    J -->|Sí| K["Enviar por Event API en lotes de 500"]
+    K --> L{"¿Se contabilizó el envío<br/>de todos los pendientes de la ventana?"}
+    L -->|Sí| M["Registrar cobertura de la ventana en SQLite"]
+    L -->|No| N["Mantener el lote sin confirmar en cola"]
+    F -->|Sí| M
+    J -->|No| M
+    M -->|"Avanzar o reanudar con la cobertura guardada"| B
+```
+
+El diagrama muestra una ejecución de escritura con los valores iniciales.
+La cobertura registra lo procesado para reanudar el barrido. La aceptación de
+un lote por la Event API no comprueba que todos los eventos ya sean
+consultables en destino.
 
 1. **Particionar por valores y tiempo.** Con facets habilitados, una consulta
    NRQL descubre combinaciones de campos y el programa añade sus filtros a la
