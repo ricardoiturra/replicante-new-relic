@@ -1,11 +1,47 @@
-# Replicante
+# Replicante New Relic
 
-Replicante copia eventos de New Relic desde una cuenta origen hacia una cuenta
-destino. El estado operativo y la configuracion viven en SQLite.
+Replicante New Relic copia grandes volúmenes de eventos de NRDB de una cuenta
+New Relic a otra. Lee el origen con NRQL y escribe los registros mediante la
+Event API de la cuenta destino. El estado y la configuración viven en SQLite.
 
 No hay `config.json`, `facets.json` ni `covered.json`. Si `replicante.sqlite`
 no existe, `node main.js` crea el schema y carga la configuracion base embebida
 en `main.js`.
+
+## Estrategia de replicación
+
+1. **Particionar por valores y tiempo.** Con facets habilitados, una consulta
+   NRQL descubre combinaciones de campos y el programa añade sus filtros a la
+   consulta de origen. Recorre cada combinación por separado, desde el punto
+   de cobertura registrado o el inicio del rango configurado, el que sea más
+   reciente. Sin facets, recorre directamente el rango global. Los valores
+   iniciales son un día de historial y ventanas de 20 minutos.
+2. **Dividir ventanas saturadas.** Lee cada ventana con `SINCE`, `UNTIL` y
+   `LIMIT MAX`. Si el origen devuelve al menos 5.000 eventos (umbral
+   configurable), vuelve a consultar las dos mitades de la ventana. Repite
+   hasta quedar bajo el umbral o alcanzar el mínimo absoluto de 1 ms por
+   defecto. El proceso recorre las ventanas en orden y acumula eventos para
+   el envío por lotes.
+3. **Comparar con el destino.** Para cada evento de origen ordena sus claves,
+   concatena las claves y sus valores y calcula un SHA-256. Escribe ese valor
+   en `hash` y asigna el tipo de evento de destino. Consulta los hashes del
+   destino en el mismo rango temporal y omite los eventos cuyo hash ya aparece.
+4. **Enviar por lotes.** Publica los eventos restantes como JSON en la Event API.
+   Por defecto usa lotes de 500 eventos y una pausa de 100 ms entre envíos.
+   Cuenta un lote como enviado cuando recibe HTTP 200 o 202 y fuerza el envío
+   del remanente al finalizar.
+5. **Guardar cobertura.** Registra en SQLite el avance por facet o el hash de
+   cada consulta cubierta cuando la ventana está vacía, sus eventos ya existen
+   en destino o se ha contabilizado el envío de los pendientes. Ese estado
+   permite continuar en ejecuciones posteriores. `--check-local` consulta
+   ambas cuentas para calcular totales sin enviar eventos ni avanzar la
+   cobertura.
+
+**Límites operativos.** Si una ventana sigue saturada al llegar al tamaño
+mínimo, el código procesa la respuesta disponible. La consulta de hashes del
+destino usa `LIMIT MAX` sin subdivisión propia. La estrategia reduce duplicados
+y permite reanudar el barrido, pero esas condiciones pueden dejar eventos
+fuera o generar reenvíos. Para más detalles, consulta [main.md](main.md).
 
 ## Archivos
 
